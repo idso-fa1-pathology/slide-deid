@@ -36,7 +36,7 @@ def copy_rename_slide(slide_path):
     return deid_path
 
 
-def anonymize_slide_at2(slide_path, replace_name="MDACC"):
+def anonymize_slide_at2(slide_path, replace_name="UTMDAnderson"):
     with tifffile.TiffFile(slide_path, mode="r+b") as svs:
         assert svs.is_svs
         fh = svs.filehandle
@@ -68,7 +68,7 @@ def anonymize_slide_at2(slide_path, replace_name="MDACC"):
             # print(f"wiped {page}")
 
 
-def anonymize_slide_gt450(slide_path, replace_name="MDACC"):
+def anonymize_slide_gt450(slide_path, replace_name="UTMDAnderson"):
     with tifffile.TiffFile(slide_path, mode="r+b") as svs:
         assert svs.is_svs
         fh = svs.filehandle
@@ -100,12 +100,12 @@ def anonymize_slide_gt450(slide_path, replace_name="MDACC"):
             # print(f"wiped {page}")
 
 
-def anonymize_slide_motic(slide_path, replace_name="MDACC"):
+def anonymize_slide_motic(slide_path, replace_name="UTMDAnderson"):
     slide_path = Path(slide_path)
     with tifffile.TiffFile(slide_path, mode="r+b") as svs:
         assert svs.is_svs
 
-        # Update the file name in the description to MDACC
+        # Update the file name in the description to UTMDAnderson
         raw_description = svs.pages[0].description
         description_split = raw_description.split("|Barcode = ", 1)
         barcode = description_split[1].split("|", 1)[0]
