@@ -11,7 +11,8 @@ from pathlib import Path
 import pytz
 import tifffile
 from PyQt5.QtGui import QIcon
-from PyQt5.QtWidgets import QApplication, QWidget, QVBoxLayout, QPushButton, QFileDialog, QLabel, QMessageBox
+from PyQt5.QtWidgets import (QApplication, QWidget, QVBoxLayout, QGridLayout, QPushButton, QFileDialog, QLabel,
+                             QMessageBox, QGroupBox, QRadioButton, QButtonGroup)
 
 
 REPLACE_NAME = "UTMDAnderson"
@@ -45,18 +46,34 @@ def check_slide_scanner(slide_path):
         return "Unknown"
 
 
-def copy_rename_slide(slide_path):
-    """Copy the slide to <dir>/DeidentifiedSlides/<timestamp><ext> and return the new path."""
+def _timestamp_name(slide_path):
+    """Return '<timestamp><ext>' for the slide, e.g. '20261223_101500.svs'."""
+    file_extension = os.path.splitext(slide_path)[1]
+    timestamp = datetime.now(tz=pytz.timezone(TIMEZONE)).strftime("%Y%m%d_%H%M%S")
+    return timestamp + file_extension
+
+
+def copy_slide(slide_path, rename=True):
+    """Copy the slide into <dir>/DeidentifiedSlides/, named by timestamp or by its
+    original name, and return the new path."""
     file_dir, file_fullname = os.path.split(slide_path)
-    file_extension = os.path.splitext(file_fullname)[1]
     deid_dir = os.path.join(file_dir, DEID_DIR_NAME)
     os.makedirs(deid_dir, exist_ok=True)
-    timestamp = datetime.now(tz=pytz.timezone(TIMEZONE)).strftime("%Y%m%d_%H%M%S")
-    deid_path = os.path.join(deid_dir, timestamp + file_extension)
+    deid_name = _timestamp_name(slide_path) if rename else file_fullname
+    deid_path = os.path.join(deid_dir, deid_name)
     if os.path.exists(deid_path):
         raise FileExistsError(f"Output file already exists: {deid_path}")
     shutil.copyfile(slide_path, deid_path)
     return deid_path
+
+
+def rename_slide(slide_path):
+    """Rename the slide in its own folder to '<timestamp><ext>' and return the new path."""
+    new_path = os.path.join(os.path.dirname(slide_path), _timestamp_name(slide_path))
+    if os.path.exists(new_path):
+        raise FileExistsError(f"File already exists: {new_path}")
+    os.rename(slide_path, new_path)
+    return new_path
 
 
 def _get_description_field(description, key):
@@ -161,17 +178,26 @@ ANONYMIZERS = {
 }
 
 
-def deid_slide(slide_path, copy=True):
-    """De-identify a slide, by default on a timestamp-named copy. Returns the output path."""
+def deid_slide(slide_path, copy=True, rename=True):
+    """De-identify a slide and return the output path.
+
+    copy:   True works on a copy in DeidentifiedSlides/; False modifies the original file.
+    rename: True names the output by timestamp; False keeps the original file name.
+    """
     scanner = check_slide_scanner(slide_path)
     anonymize = ANONYMIZERS.get(scanner)
     if anonymize is None:
         raise ValueError("Unknown slide scanner type.")
     if not copy:
         anonymize(slide_path)
-        return slide_path
+        if not rename:
+            return slide_path
+        try:
+            return rename_slide(slide_path)
+        except OSError as e:
+            raise RuntimeError(f"de-identified but not renamed: {e}") from e
 
-    deid_path = copy_rename_slide(slide_path)
+    deid_path = copy_slide(slide_path, rename=rename)
     try:
         anonymize(deid_path)
     except Exception:
@@ -184,7 +210,7 @@ class DeIDApp(QWidget):
     def __init__(self):
         super().__init__()
         self.setWindowTitle("Slide DeID")
-        self.setGeometry(100, 100, 400, 200)
+        self.setGeometry(100, 100, 400, 300)
         self.initUI()
 
     def initUI(self):
@@ -202,6 +228,39 @@ class DeIDApp(QWidget):
         self.folder_button = QPushButton("Select a folder with slide files")
         self.folder_button.clicked.connect(self.select_folder)
         layout.addWidget(self.folder_button)
+
+        # De-identification options
+        options_box = QGroupBox("Options")
+        options_layout = QGridLayout()
+
+        self.copy_radio = QRadioButton("De-identify a copy")
+        self.inplace_radio = QRadioButton("Modify the original file")
+        self.copy_radio.setChecked(True)
+        self.output_group = QButtonGroup(self)
+        self.output_group.addButton(self.copy_radio)
+        self.output_group.addButton(self.inplace_radio)
+        options_layout.addWidget(QLabel("Output:"), 0, 0)
+        options_layout.addWidget(self.copy_radio, 0, 1)
+        options_layout.addWidget(self.inplace_radio, 1, 1)
+
+        self.timestamp_radio = QRadioButton("Rename by timestamp")
+        self.keepname_radio = QRadioButton("Keep original name")
+        self.timestamp_radio.setChecked(True)
+        self.name_group = QButtonGroup(self)
+        self.name_group.addButton(self.timestamp_radio)
+        self.name_group.addButton(self.keepname_radio)
+        options_layout.addWidget(QLabel("Name:"), 2, 0)
+        options_layout.addWidget(self.timestamp_radio, 2, 1)
+        options_layout.addWidget(self.keepname_radio, 3, 1)
+
+        self.name_note = QLabel("Original filenames may contain identifiers.")
+        self.name_note.setStyleSheet("color: gray;")
+        self.name_note.setVisible(False)
+        self.keepname_radio.toggled.connect(self.name_note.setVisible)
+        options_layout.addWidget(self.name_note, 4, 1)
+
+        options_box.setLayout(options_layout)
+        layout.addWidget(options_box)
 
         # Button to de-identify the selection
         self.deid_button = QPushButton("Slide DeID")
@@ -233,17 +292,23 @@ class DeIDApp(QWidget):
             return
 
         if os.path.isfile(self.selected_path):
+            if not self.confirm_inplace(1):
+                return
             self.deid_file(self.selected_path)
         elif os.path.isdir(self.selected_path):
+            # List the folder once up front, so slides renamed in place are not picked up again
             slide_files = sorted(f for f in os.listdir(self.selected_path) if f.lower().endswith(SLIDE_EXTENSIONS))
             if not slide_files:
                 QMessageBox.information(self, "Info", "No svs/ndpi files found in the selected folder.")
                 return
+            if not self.confirm_inplace(len(slide_files)):
+                return
             n_success = 0
-            for slide_file in slide_files:
+            for i, slide_file in enumerate(slide_files):
                 full_path = os.path.join(self.selected_path, slide_file)
                 n_success += self.deid_file(full_path, success_message=False)
-                time.sleep(1.1)  # output names are second-resolution timestamps; avoid collisions
+                if self.timestamp_radio.isChecked() and i < len(slide_files) - 1:
+                    time.sleep(1.1)  # output names are second-resolution timestamps; avoid collisions
             n_failed = len(slide_files) - n_success
             if n_failed:
                 QMessageBox.warning(self, "Done", f"{n_success} slide(s) de-identified, {n_failed} failed.")
@@ -252,11 +317,21 @@ class DeIDApp(QWidget):
         else:
             QMessageBox.warning(self, "Error", "Invalid path selected.")
 
+    def confirm_inplace(self, n_slides):
+        """When modifying originals, ask for confirmation; return True to proceed."""
+        if not self.inplace_radio.isChecked():
+            return True
+        reply = QMessageBox.question(
+            self, "Confirm",
+            f"This will permanently modify {n_slides} original slide(s) and cannot be undone. Continue?",
+            QMessageBox.Yes | QMessageBox.No, QMessageBox.No)
+        return reply == QMessageBox.Yes
+
     def deid_file(self, file_path, success_message=True):
         """De-identify one slide; return True on success."""
         filename = os.path.basename(file_path)
         try:
-            deid_slide(file_path, copy=True)
+            deid_slide(file_path, copy=self.copy_radio.isChecked(), rename=self.timestamp_radio.isChecked())
         except Exception as e:
             QMessageBox.critical(self, "Error", f"Failed to de-id {filename}: {e}")
             return False
