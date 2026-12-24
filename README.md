@@ -6,14 +6,13 @@
 ```
 $ git clone https://github.com/idso-fa1-pathology/slide-deid
 $ cd slide-deid
-$ pip install -r requirements.txt
-$ python -m PyInstaller --onefile --noconsole SlideDeID.py --icon=assets/deid_icon.ico
+$ python -m pip install -r requirements.txt
+$ python -m PyInstaller --clean --onefile --noconsole --exclude-module tkinter --exclude-module _tkinter --icon="assets\deid_icon.ico" SlideDeID.py
 ```
 - Generated app (SlideDeID) will be saved under **dist** subfolder
 
 ### Notes
-- **Supported scanners:** Leica AT2, Leica GT450, and Motic.
-- **De‑identification:** Performed directly on the raw slide—be sure a backup copy is retained.
+- **Supported scanners:** Leica Aperio series (svs), and Hamamatsu NanoZoomer series (ndpi).
 
 ### Disclaimer
 This code repo is intended exclusively for research purposes and is not intended for clinical use.
